@@ -1,0 +1,6 @@
+1-playerankdatasetV4.py
+2- expandirdataset.py
+3- cleansubstitution.py
+4- limpezafinal.py
+5- normalizer.py
+6- gerargraficos.py
