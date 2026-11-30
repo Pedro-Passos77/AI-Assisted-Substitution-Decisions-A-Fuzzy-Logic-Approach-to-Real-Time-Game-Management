@@ -683,21 +683,21 @@ def normalize_ratings_per_match(df: pd.DataFrame) -> pd.DataFrame:
     """
     print(f"[INFO] [ETAPA 8/8] Normalizando ratings (Rank por Partida)...")
     
-    # --- 1. Normaliza playerank_acumulativo_media (por Partida) ---
-    print("  - (Normalize) 1/2: Calculando playerank_acumulativo_media_percentil...")
-    
-    # pct=True calcula (rank / count)
-    df['playerank_acumulativo_media_percentil'] = (
-        df.groupby('matchId')['playerank_acumulativo_media']
-          .transform(lambda x: x.rank(pct=True))
-    )
-    
-    # --- 2. Normaliza playerank_fatia_raw (por Partida e Intervalo) ---
-    print("  - (Normalize) 2/2: Calculando playerank_fatia_percentil...")
-    
+    # Percentil provisório, por fatia e partida. A normalização role-aware final
+    # ocorre em limpezafinal.py depois da junção das posições e da limpeza.
+    print("  - (Normalize) Calculando playerank_fatia_percentil provisório...")
     df['playerank_fatia_percentil'] = (
         df.groupby(['matchId', 'intervalo'])['playerank_fatia_raw']
-          .transform(lambda x: x.rank(pct=True))
+          .transform(lambda x: x.rank(pct=True) if len(x) > 1
+                     else pd.Series(0.5, index=x.index))
+    )
+
+    # Mesmo no arquivo intermediário, P_cum nunca é rank da média bruta.
+    print("  - (Normalize) Calculando média dos percentis de fatia...")
+    df = df.sort_index(level=['matchId', 'playerId', 'teamId', 'intervalo'])
+    df['playerank_acumulativo_media_percentil'] = (
+        df.groupby(level=['matchId', 'playerId'])['playerank_fatia_percentil']
+          .transform(lambda x: x.expanding().mean())
     )
     
     print(f"  - (Normalize) Normalização por rank concluída.")
@@ -817,7 +817,7 @@ def main(args):
         'playerank_fatia_raw', # Score bruto (combinado) da fatia de 5min
         'playerank_acumulativo_media', # Score cumulativo (média 0->t)
         'playerank_fatia_percentil', # NOVO (Rank da Fatia)
-        'playerank_acumulativo_media_percentil', # NOVO (Rank da Média Cumulativa)
+        'playerank_acumulativo_media_percentil', # Média cumulativa dos percentis por fatia
         'cartao_amarelo', 'saldo_gols', # Estado
         'score_tecnico_fatia', 'score_rede_fatia', # Componentes do score
         'pg_ec', 'pg_bc' # Exemplo de métricas de grafo
@@ -834,7 +834,7 @@ def main(args):
     out_cols_match = [
         'matchId', 'playerId', 'teamId', 'Tempo_Total_min',
         'playerank_fatia_percentil_mean', # Média do rank da fatia
-        'playerank_acumulativo_media_percentil', # Rank da média cumulativa final
+        'playerank_acumulativo_media_percentil', # Média cumulativa final dos percentis
         'cartao_amarelo', 'saldo_gols', # Estado final
         'score_tecnico_fatia_mean', 'score_rede_fatia_mean' # Componentes médios
     ]
@@ -875,8 +875,8 @@ if __name__ == "__main__":
                         help="Importância do golo no score TÉCNICO (0.0 a 1.0; padrão: 0.2).")
     
     # NOVO ARGUMENTO
-    parser.add_argument('--alpha-network', type=float, default=0.65,
-                        help="Importância da centralidade de rede (pg_ec) no score FINAL (0.0 a 1.0; padrão: 0.65).")
+    parser.add_argument('--alpha-network', type=float, default=0.25,
+                        help="Importância da centralidade de rede (pg_ec) no score FINAL (0.0 a 1.0; padrão: 0.25).")
     
     parser.add_argument('--use-regression', action='store_true',
                         help="Tentar treinar pesos via regressão (requer --match-results-file).")

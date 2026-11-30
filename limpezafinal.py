@@ -47,29 +47,37 @@ try:
                                               .transform(lambda x: x.expanding().mean())
     print("Passo 3b: 'playerank_acumulativo_media_raw' recalculado como média expansiva.")
 
-    # 3c. Recalcular os percentis POR PARTIDA e POSIÇÃO
+    # 3c. Recalcular os percentis POR PARTIDA, FATIA ENCERRADA e POSIÇÃO
     
-    # Validação: Garante que a coluna 'position' exista.
-    # Se não existir, cria uma coluna fictícia 'UNK' para o agrupamento.
+    # Validação: exige posição real, para evitar grupos fictícios na normalização.
     if 'player_position' not in df.columns:
-        print("⚠️ Aviso: Coluna 'position' não encontrada.")
-        print("Criando coluna 'position' fictícia com valor 'UNK' para agrupamento.")
-        df['player_position'] = 'UNK'
+        raise KeyError("Coluna 'player_position' ausente: é necessária para normalizar por função.")
 
     # A metodologia PlayeRank normaliza o desempenho comparando jogadores
-    # apenas com outros da mesma posição (GL, DF, MF, FW) dentro da mesma partida,
+    # apenas com outros da mesma posição (GL, DF, MF, FW) na mesma fatia,
     # pois diferentes papéis em campo têm diferentes distribuições de desempenho.
     
-    print("Passo 3c: Recalculando percentis por 'matchId' e 'player_position'...")
-    
-    # Recalcula 'playerank_fatia_percentil'
-    # Usamos .transform() para que o resultado seja aplicado de volta ao DataFrame original
-    df['playerank_fatia_percentil'] = df.groupby(['matchId', 'player_position'])['playerank_fatia_raw'].transform(lambda x: x.rank(pct=True))
-    
-    # Recalcula 'playerank_acumulativo_media_percentil'
-    df['playerank_acumulativo_media_percentil'] = df.groupby(['matchId', 'player_position'])['playerank_acumulativo_media_raw'].transform(lambda x: x.rank(pct=True))
-    
-    print("Passo 3c: Percentis recalculados por partida e posição.")
+    print("Passo 3c: Normalizando a fatia atual por partida, intervalo e posição...")
+
+    def _rank_slice(x):
+        if len(x) <= 1:
+            return pd.Series(0.5, index=x.index)
+        return x.rank(pct=True)
+
+    # Apenas jogadores da mesma função e fatia; não utiliza fatias posteriores.
+    df['playerank_fatia_percentil'] = (
+        df.groupby(['matchId', 'intervalo', 'player_position'])['playerank_fatia_raw']
+          .transform(_rank_slice)
+    )
+
+    # P_cum = média simples dos percentis normalizados de cada fatia concluída.
+    # Não aplicar novo rank à média acumulada.
+    df['playerank_acumulativo_media_percentil'] = (
+        df.groupby(['matchId', 'playerId'])['playerank_fatia_percentil']
+          .transform(lambda x: x.expanding().mean())
+    )
+
+    print("Passo 3c: P_cum calculado como média cumulativa dos percentis por fatia.")
 
 
     # --- Fim das Alterações ---

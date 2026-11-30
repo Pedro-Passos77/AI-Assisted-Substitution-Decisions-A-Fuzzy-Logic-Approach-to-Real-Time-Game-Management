@@ -188,10 +188,10 @@ if __name__ == "__main__":
 
             print("Coluna 'Tempo_Partida' encontrada. Criando 'intervalo' numérico...")
             try:
-                # Converte "5.0 min" -> 5.0 -> 0 (para 0-based index)
-                # (5.0 / 5) - 1 = 0
-                # (10.0 / 5) - 1 = 1
-                df['intervalo'] = (df['Tempo_Partida'].str.replace(' min', '', regex=False).astype(float) / 5 - 1).astype(int)
+                # O arquivo intermediário marca o INÍCIO da fatia.
+                # 0.0 min -> intervalo 0; 5.0 min -> intervalo 1.
+                # A etapa limpezafinal.py converte para o ENCERRAMENTO.
+                df['intervalo'] = (df['Tempo_Partida'].str.replace(' min', '', regex=False).astype(float) / 5).astype(int)
                 print("Coluna 'intervalo' 0-based criada com sucesso.")
             except Exception as e:
                 print(f"Erro crítico ao converter 'Tempo_Partida'. Verifique o formato da coluna. Erro: {e}")

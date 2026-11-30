@@ -1,0 +1,12 @@
+pandas
+numpy
+scipy
+scikit-learn
+networkx
+scikit-fuzzy
+plotly
+matplotlib
+seaborn
+tqdm
+openpyxl
+playwright

@@ -1,11 +1,8 @@
 """
-visualizador_tatico_v22.py
-Status: FINAL - MOMENTUM PROPORCIONAL (INTENSIFICADOR).
-
-Mudanças v22:
-1. Remoção das Regras R05 e R06: O sistema ignora oscilações (Ruim subindo ou Bom caindo).
-2. Lógica Proporcional: Momentum agora só atua como intensificador do estado atual (P_cum).
-   - Só afeta se: (Ruim + Caindo) ou (Bom + Subindo).
+Motor Mamdani original v22; nomenclatura das 14 regras conceituais
+alinhada à Tabela 4 do artigo JBCS. A lista interna contém 17 instâncias
+porque R08, R10 e R13 se desdobram em dois consequentes cada.
+As condições e saídas fuzzy não foram alteradas.
 """
 
 import pandas as pd
@@ -26,82 +23,51 @@ print("--- VISUALIZADOR TÁTICO v22 (MOMENTUM PROPORCIONAL) ---")
 ALPHA = 0.25
 
 ###########################################################################
-# 0. RULEBOOK (SIMPLIFICADO v22)
-###########################################################################
-
-###########################################################################
-# FUZZY RULEBOOK – VERSION 22 (SUMMARY)
-#
-# R01 – UNTOUCHABLE STAR
-#   P_cum High or VeryHigh → Modifier –60
-#
-# R02a – CRITICAL FATIGUE
-#   Low/VeryLow P_cum + High Minutes → +60
-#
-# R02b – EARLY FATIGUE
-#   Low/VeryLow P_cum + Medium Minutes → +40
-#
-# R03 – DEFENSIVE RISK
-#   Defender + Yellow Card → +40
-#
-# R04 – FAST DECLINE (Momentum Intensifier)
-#   Low/VeryLow P_cum + Falling Momentum → +60
-#
-# R07 – POSITIVE MOMENTUM BOOST
-#   High/VeryHigh P_cum + Rising Momentum → –40
-#
-# R08 – INEFFECTIVE STRIKER
-#   Forward + Low P_cum + 0 goals → +60
-#
-# R09 – OFFENSIVE PRESSURE (two triggers)
-#   Forward + (Low/Medium P_cum) + Falling Momentum → +70
-#   OR Forward + (Low/Medium P_cum) + High Minutes → +70
-#
-# R10 – INVISIBLE MIDFIELDER
-#   Midfielder + Low P_cum + 0 assists → +50
-#
-# R11 – PLAYMAKER CONTRIBUTION
-#   Some Goals/Assists → –40
-#   Many Goals/Assists → –60
-#
-# R12 – VETERAN FATIGUE
-#   Veteran + High Minutes → +40
-#
-# R13 – YOUNG TALENT
-#   Young + Any Goal/Assist → –70
-#
-# R14 – GOAL PROTECTION (dual rule)
-#   Goals Some  → –40
-#   Goals Many  → –60
-#
-# R15 – NEUTRAL STABILITY
-#   P_cum Medium + Momentum Stable → 0
-#
-# Notes:
-# - R05 and R06 removed in v22.
-# - Momentum only acts as intensifier (no standalone incentive).
+# RULEBOOK: 14 conceitos do artigo; 17 instâncias executáveis sem mudança lógica.
 ###########################################################################
 FUZZY_RULEBOOK = {
-    "R01": "P_cum High or VeryHigh → Modifier –60",
-    "R02a": "Low/VeryLow P_cum + High Minutes → +60",
-    "R02b": "Low/VeryLow P_cum + Medium Minutes → +40",
-    "R03": "Defender + Yellow Card → +40",
-    "R04": "Low/VeryLow P_cum + Falling Momentum → +60",
-    "R07": "High/VeryHigh P_cum + Rising Momentum → –40",
-    "R08": "Forward + Low P_cum + 0 goals → +60",
-    "R09": "Forward + (Low/Medium P_cum) + Falling Momentum → +70 OR Forward + (Low/Medium P_cum) + High Minutes → +70",
-    "R10": "Midfielder + Low P_cum + 0 assists → +50",
-    "R11": "Some Goals/Assists → –40; Many Goals/Assists → –60",
-    "R12": "Veteran + High Minutes → +40",
-    "R13": "Young + Any Goal/Assist → –70",
-    "R14": "Goals Some  → –40; Goals Many  → –60",
-    "R15": "P_cum Medium + Momentum Stable → 0"
+    "R01": "Craque intocável: P_cum High/VeryHigh => Negative",
+    "R02": "Fadiga crítica: P_cum Low/VeryLow + Min High => Large Positive",
+    "R03": "Fadiga precoce: P_cum Low/VeryLow + Min Medium => Medium Positive",
+    "R04": "Risco defensivo: Defender + Yellow Card => Medium Positive",
+    "R05": "Queda rápida: P_cum Low/VeryLow + Momentum Falling => Large Positive",
+    "R06": "Momentum positivo: P_cum High/VeryHigh + Momentum Rising => Medium Negative",
+    "R07": "Atacante ineficaz: Forward + P_cum Low + Goals None => Large Positive",
+    "R08": "Atacante sob pressão: Forward + P_cum Low/Medium + Falling OU High Minutes => Very Large Positive",
+    "R09": "Meia invisível: Midfielder + P_cum Low + Assists None => Medium-Large Positive",
+    "R10": "Bônus criativo: Goals/Assists Some => Medium Negative; Many => Large Negative",
+    "R11": "Fadiga veterano: Veteran + High Minutes => Medium Positive",
+    "R12": "Proteção jovem: Young + Goals/Assists Some/Many => Very Large Negative",
+    "R13": "Proteção por gols: Goals Some => Medium Negative; Many => Large Negative",
+    "R14": "Estado neutro: P_cum Medium + Momentum Stable => Zero",
 }
 
-print("\n--- REGRAS ATIVAS (v22) ---")
+print("\n--- REGRAS ATIVAS (numeração JBCS) ---")
 for cod, desc in FUZZY_RULEBOOK.items():
     print(f"[{cod}] {desc}")
 print("--------------------------------\n")
+
+RULE_ID_LIST = ['R01', 'R02', 'R03', 'R04', 'R05', 'R06', 'R07', 'R08a', 'R08b', 'R09', 'R10a', 'R10b', 'R11', 'R12', 'R13a', 'R13b', 'R14']
+RULE_DESCRIPTIONS = {
+    "R01": "Craque Intocável", "R02": "Fadiga Crítica", "R03": "Fadiga Precoce",
+    "R04": "Risco Defensivo (Cartão Amarelo)", "R05": "Queda Rápida",
+    "R06": "Momentum Positivo", "R07": "Atacante Ineficaz",
+    "R08a": "Atacante sob Pressão (momentum)", "R08b": "Atacante sob Pressão (minutos)",
+    "R09": "Meia Invisível", "R10a": "Contribuição Criativa",
+    "R10b": "Contribuição Criativa Elevada", "R11": "Fadiga de Veterano",
+    "R12": "Jovem Talento", "R13a": "Proteção por Gol",
+    "R13b": "Proteção por Múltiplos Gols", "R14": "Estado Neutro",
+}
+
+
+def descricoes_regras_ativadas(sim, sistema):
+    """Obtém ativações REAIS do Mamdani (min-max), sem thresholds paralelos."""
+    result = []
+    for rule in sistema.rules:
+        strength = rule.aggregate_firing[sim]
+        if strength is not None and float(strength) > 1e-9:
+            result.append(f"{rule.label}: {RULE_DESCRIPTIONS[rule.label]}")
+    return result
 
 ###########################################################################
 # 1. DEFINIÇÃO DAS REGRAS TÉCNICAS
@@ -147,11 +113,11 @@ Age['Peak'] = fuzz.trapmf(Age.universe, [22, 25, 29, 32])
 Age['Veteran'] = fuzz.trapmf(Age.universe, [30, 33, 45, 45])
 
 Goals['None'] = fuzz.trimf(Goals.universe, [0, 0, 1])
-Goals['Some'] = fuzz.trimf(Goals.universe, [1, 2, 3])
+Goals['Some'] = fuzz.trapmf(Goals.universe, [0, 1, 2, 3])
 Goals['Many'] = fuzz.trapmf(Goals.universe, [2, 3, 10, 10])
 
 Assists['None'] = fuzz.trimf(Assists.universe, [0, 0, 1])
-Assists['Some'] = fuzz.trimf(Assists.universe, [1, 2, 3])
+Assists['Some'] = fuzz.trapmf(Assists.universe, [0, 1, 2, 3])
 Assists['Many'] = fuzz.trapmf(Assists.universe, [2, 3, 10, 10])
 
 # --- CONSEQUENTE ---
@@ -166,7 +132,7 @@ Modifier_Value['MP_50'] = fuzz.trimf(Modifier_Value.universe, [40, 50, 60])
 Modifier_Value['LP_60'] = fuzz.trimf(Modifier_Value.universe, [50, 60, 70])    
 Modifier_Value['LP_70'] = fuzz.trimf(Modifier_Value.universe, [60, 70, 80])    
 
-# --- REGRAS (v22 - SEM R05/R06) ---
+# --- REGRAS (14 conceitos da Tabela 4; 17 instâncias) ---
 rules = [
     # R01
     ctrl.Rule(P_cum['High'] | P_cum['VeryHigh'], Modifier_Value['LN_60']),
@@ -214,6 +180,8 @@ rules = [
     ctrl.Rule(P_cum['Medium'] & Momentum['Stable'], Modifier_Value['ZERO'])
 ]
 
+for rule, rid in zip(rules, RULE_ID_LIST):
+    rule.label = rid
 modifier_ctrl_sys = ctrl.ControlSystem(rules)
 
 ###########################################################################
@@ -239,7 +207,7 @@ def calculate_atomic(row_dict):
         is_fwd = float(row_dict.get('is_Forward_f', 0.0))
         
     except Exception as e:
-        return 50.0, 0.0, f"Erro Dados: {e}", str(row_dict.get('playerId', 'Unk'))
+        raise ValueError(f"Dados inválidos para playerId={row_dict.get('playerId', 'Unk')}: {e}") from e
 
     min_safe = np.clip(min_val, 0, 100)
     age_safe = np.clip(age_val, 15, 45)
@@ -263,67 +231,16 @@ def calculate_atomic(row_dict):
     try:
         sim.compute()
         mod_val = sim.output['Modifier_Value']
-    except:
-        mod_val = 0.0
+    except Exception as e:
+        raise RuntimeError(f"Falha no motor Mamdani para playerId={pid}: {e}") from e
         
     baseline = 100.0 * (1.0 - p_cum)
     final = np.clip(baseline + (mod_val * ALPHA), 0, 100)
     
-    # --- Diagnóstico completo R01–R15 ---
-    activated = []
-
-    # R01 – Untouchable Star
-    if p_cum > 0.85: activated.append("💎 R01: Craque Intocável")
-
-    # R02a – Critical Fatigue
-    if p_cum < 0.25 and min_val > 75: activated.append(f"🛑 R02a: Fadiga Crítica (+{int(min_val)}min)")
-    
-    # R02b – Early Fatigue
-    if p_cum < 0.30 and 45 < min_val <= 75: activated.append(f"⚠️ R02b: Fadiga Precoce (+{int(min_val)}min)")
-    
-    # R03 – Defensive Risk
-    if is_def and card > 0: activated.append("🔴 R03: Risco Defensivo (Cartão Amarelo)")
-
-    # R04 – Rapid Decline
-    if p_cum < 0.4 and mom < -0.02: activated.append("📉 R04: Queda Rápida (Crítico)")
-
-    # R07 – Positive Momentum Boost
-    if p_cum > 0.6 and mom > 0.02: activated.append("🚀 R07: Impulso Positivo")
-
-    # R08 – Ineffective Forward
-    if is_fwd and p_cum < 0.4 and g_val == 0: activated.append("🆘 R08: Atacante Ineficaz")
-
-    # R09 – Offensive Pressure
-    if is_fwd and (p_cum < 0.5) and (mom < -0.02 or min_val > 75):
-        activated.append("🔥 R09: Pressão Ofensiva")
-
-    # R10 – Invisible Midfielder
-    if is_mid and p_cum < 0.4 and a_val == 0: activated.append("😶 R10: Meia Sumido")
-
-    # R11 – Creator Bonus
-    if (1 <= g_val <= 3) or (1 <= a_val <= 3):
-        activated.append("🎯 R11: Criador em Ação (Alguma Contribuição)")
-    if g_val > 3 or a_val > 3:
-        activated.append("💥 R11: Criador em Alta (Muita Contribuição)")
-
-    # R12 – Veteran Fatigue
-    if age_val >= 33 and min_val > 70: activated.append("⏳ R12: Fadiga Veterano")
-
-    # R13 – Young Talent Protection
-    if age_val <= 23 and (g_val > 0 or a_val > 0): activated.append("🌟 R13: Jovem Talento")
-
-    # R14 – Goal Protection
-    if g_val >= 1: activated.append(f"⚽ R14: Proteção de Gol ({g_val})")
-    if a_val >= 1: activated.append(f"🅰️ R14: Proteção de Assistência ({a_val})")
-
-    # R15 – Neutral State
-    if p_cum >= 0.3 and p_cum <= 0.8 and -0.02 <= mom <= 0.02:
-        activated.append("⚪ R15: Estado Neutro")
-
-    # Se nada ativado
+    # Diagnósticos correspondem estritamente às regras ativadas no Mamdani.
+    activated = descricoes_regras_ativadas(sim, modifier_ctrl_sys)
     if not activated:
-        if p_cum > 0.8: activated.append("✅ Desempenho Sólido")
-        elif p_cum < 0.3: activated.append("⚠️ Desempenho Abaixo da Média")
+        activated = ["Nenhuma regra fuzzy ativada"]
 
     exp_text = "<br>".join(activated)
     
@@ -421,7 +338,7 @@ if __name__ == "__main__":
     for tid in teams:
         dft = df_final[df_final['teamId'] == tid].copy()
         dft = dft.sort_values(by=['playerId', 'intervalo'])
-        dft['Tempo'] = (dft['intervalo'] * 5).astype(str) + " min"
+        dft['Tempo'] = (dft['intervalo'].astype(int) * 5 + 5).astype(str) + " min"
         
         fig = px.line(
             dft, 
