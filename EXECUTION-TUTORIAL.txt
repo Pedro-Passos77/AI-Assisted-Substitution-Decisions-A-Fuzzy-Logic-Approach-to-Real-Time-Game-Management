@@ -1,4 +1,4 @@
-Pipeline original Wyscout (na pasta raiz):
+Pipeline original Wyscout:
 1. python playerankdatasetV4.py    (rótulos intermediários: início 0, 5, 10...)
 2. python expandirdataset.py     (mesmo índice de janela do código original)
 3. python cleansubstituiton.py
@@ -8,12 +8,3 @@ Pipeline original Wyscout (na pasta raiz):
 7. python fuzzysystem.py        (pede matchId; gera gráfico)
 8. python gerargraficos.py      (pede matchId; gera gráficos)
 
-A pasta WhoScored/ contém fluxo independente; siga WhoScored/COMO_EXECUTAR.txt.
-Não execute 'normalizer.py' de versões antigas: ele deslocava os rótulos mais uma vez.
-
-O agrupamento temporal dos eventos do Wyscout segue a expressão ORIGINAL
-intervalo = floor(total_seconds / 300): 17:00 pertence a intervalo 3,
-rotulado ao final como 20'. Um evento exatamente em 20:00 pertence a
-intervalo 4, rotulado ao final como 25'. Não foram alterados os cortes
-das janelas de eventos originalmente usados no artigo.
-A segunda normalização de P_cum foi corrigida conforme a equação de 3.4.1.
