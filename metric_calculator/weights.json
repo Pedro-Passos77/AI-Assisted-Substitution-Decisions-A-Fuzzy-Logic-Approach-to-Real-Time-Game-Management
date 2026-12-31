@@ -1,0 +1,10 @@
+{
+  "passsimplepass": 0.35,
+  "passsmartpass": 0.35,
+  "shotshot": 0.3,
+  "foulfoul": -0.15,
+  "pg_degree_out": 0.1,
+  "pg_degree_in": 0.05,
+  "pg_bc": 0.2,
+  "pg_cc": 0.15
+}

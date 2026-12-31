@@ -1,9 +1,9 @@
-"""
-Motor Mamdani original v22; nomenclatura das 14 regras conceituais
-alinhada à Tabela 4 do artigo JBCS. A lista interna contém 17 instâncias
-porque R08, R10 e R13 se desdobram em dois consequentes cada.
-As condições e saídas fuzzy não foram alteradas.
-"""
+"""Mamdani control system for the football substitution audit.
+
+The 14 rule families in the paper yield 17 executable rules. R08, R10 and
+R13 each have two variants. The membership functions and consequents are
+those of the archived engine."""
+
 
 import pandas as pd
 import numpy as np
@@ -14,54 +14,54 @@ import warnings
 import plotly.express as px
 import os
 
-# Suprimir avisos de biblioteca
+# Suppress warnings from the numerical libraries.
 warnings.filterwarnings('ignore')
 
-print("--- VISUALIZADOR TÁTICO v22 (MOMENTUM PROPORCIONAL) ---")
+print("--- Football substitution review | Mamdani engine ---")
 
-# --- CALIBRAÇÃO ---
+# Context weight
 ALPHA = 0.25
 
-###########################################################################
-# RULEBOOK: 14 conceitos do artigo; 17 instâncias executáveis sem mudança lógica.
-###########################################################################
+
+# Fourteen policy families expand to seventeen executable rules.
+
 FUZZY_RULEBOOK = {
-    "R01": "Craque intocável: P_cum High/VeryHigh => Negative",
-    "R02": "Fadiga crítica: P_cum Low/VeryLow + Min High => Large Positive",
-    "R03": "Fadiga precoce: P_cum Low/VeryLow + Min Medium => Medium Positive",
-    "R04": "Risco defensivo: Defender + Yellow Card => Medium Positive",
-    "R05": "Queda rápida: P_cum Low/VeryLow + Momentum Falling => Large Positive",
-    "R06": "Momentum positivo: P_cum High/VeryHigh + Momentum Rising => Medium Negative",
-    "R07": "Atacante ineficaz: Forward + P_cum Low + Goals None => Large Positive",
-    "R08": "Atacante sob pressão: Forward + P_cum Low/Medium + Falling OU High Minutes => Very Large Positive",
-    "R09": "Meia invisível: Midfielder + P_cum Low + Assists None => Medium-Large Positive",
-    "R10": "Bônus criativo: Goals/Assists Some => Medium Negative; Many => Large Negative",
-    "R11": "Fadiga veterano: Veteran + High Minutes => Medium Positive",
-    "R12": "Proteção jovem: Young + Goals/Assists Some/Many => Very Large Negative",
-    "R13": "Proteção por gols: Goals Some => Medium Negative; Many => Large Negative",
-    "R14": "Estado neutro: P_cum Medium + Momentum Stable => Zero",
+    "R01": "High sustained contribution: P_cum High/VeryHigh => Negative",
+    "R02": "Low contribution after long exposure: P_cum Low/VeryLow + Min High => Large Positive",
+    "R03": "Early low contribution: P_cum Low/VeryLow + Min Medium => Medium Positive",
+    "R04": "Defender on a yellow card: Defender + Yellow Card => Medium Positive",
+    "R05": "Rapid decline: P_cum Low/VeryLow + Momentum Falling => Large Positive",
+    "R06": "Rising contribution: P_cum High/VeryHigh + Momentum Rising => Medium Negative",
+    "R07": "Forward without a goal: Forward + P_cum Low + Goals None => Large Positive",
+    "R08": "Forward under pressure: Forward + P_cum Low/Medium + Falling OR High Minutes => Very Large Positive",
+    "R09": "Midfielder without an assist: Midfielder + P_cum Low + Assists None => Medium-Large Positive",
+    "R10": "Goal or assist: Goals/Assists Some => Medium Negative; Many => Large Negative",
+    "R11": "Heavy workload for a veteran: Veteran + High Minutes => Medium Positive",
+    "R12": "Young player with a goal contribution: Young + Goals/Assists Some/Many => Very Large Negative",
+    "R13": "Scoring contribution: Goals Some => Medium Negative; Many => Large Negative",
+    "R14": "Stable performance: P_cum Medium + Momentum Stable => Zero",
 }
 
-print("\n--- REGRAS ATIVAS (numeração JBCS) ---")
+print("\n--- Rule families ---")
 for cod, desc in FUZZY_RULEBOOK.items():
     print(f"[{cod}] {desc}")
 print("--------------------------------\n")
 
 RULE_ID_LIST = ['R01', 'R02', 'R03', 'R04', 'R05', 'R06', 'R07', 'R08a', 'R08b', 'R09', 'R10a', 'R10b', 'R11', 'R12', 'R13a', 'R13b', 'R14']
 RULE_DESCRIPTIONS = {
-    "R01": "Craque Intocável", "R02": "Fadiga Crítica", "R03": "Fadiga Precoce",
-    "R04": "Risco Defensivo (Cartão Amarelo)", "R05": "Queda Rápida",
-    "R06": "Momentum Positivo", "R07": "Atacante Ineficaz",
-    "R08a": "Atacante sob Pressão (momentum)", "R08b": "Atacante sob Pressão (minutos)",
-    "R09": "Meia Invisível", "R10a": "Contribuição Criativa",
-    "R10b": "Contribuição Criativa Elevada", "R11": "Fadiga de Veterano",
-    "R12": "Jovem Talento", "R13a": "Proteção por Gol",
-    "R13b": "Proteção por Múltiplos Gols", "R14": "Estado Neutro",
+    "R01": "High sustained contribution", "R02": "Low contribution after long exposure", "R03": "Early low contribution",
+    "R04": "Defender on a yellow card", "R05": "Rapid decline",
+    "R06": "Rising contribution", "R07": "Forward without a goal",
+    "R08a": "Forward under pressure (trend)", "R08b": "Forward under pressure (minutes)",
+    "R09": "Midfielder without an assist", "R10a": "Goal or assist",
+    "R10b": "Multiple goal contributions", "R11": "Heavy workload for a veteran",
+    "R12": "Young player with a goal contribution", "R13a": "Goal protection",
+    "R13b": "Multiple-goal protection", "R14": "Stable performance",
 }
 
 
 def descricoes_regras_ativadas(sim, sistema):
-    """Obtém ativações REAIS do Mamdani (min-max), sem thresholds paralelos."""
+    """List the active rules in the same order as the Mamdani control system."""
     result = []
     for rule in sistema.rules:
         strength = rule.aggregate_firing[sim]
@@ -69,12 +69,12 @@ def descricoes_regras_ativadas(sim, sistema):
             result.append(f"{rule.label}: {RULE_DESCRIPTIONS[rule.label]}")
     return result
 
-###########################################################################
-# 1. DEFINIÇÃO DAS REGRAS TÉCNICAS
-###########################################################################
-print("Compilando lógica fuzzy v22...")
 
-# --- ANTECEDENTES (INPUTS) ---
+# Membership functions and rule definitions
+
+print("Initializing the Mamdani control system.")
+
+# Antecedents
 P_cum = ctrl.Antecedent(np.arange(0, 1.01, 0.01), 'P_cum')
 Momentum = ctrl.Antecedent(np.arange(-1, 1.01, 0.01), 'Momentum')
 
@@ -88,7 +88,7 @@ Age = ctrl.Antecedent(np.arange(15, 46, 1), 'Age')
 Goals = ctrl.Antecedent(np.arange(0, 11, 1), 'Goals')
 Assists = ctrl.Antecedent(np.arange(0, 11, 1), 'Assists')
 
-# --- FUNÇÕES DE PERTINÊNCIA ---
+# Input membership functions
 P_cum['Low'] = fuzz.trapmf(P_cum.universe, [0.0, 0.0, 0.10, 0.35])
 P_cum['Medium'] = fuzz.trimf(P_cum.universe, [0.25, 0.50, 0.75])
 P_cum['High'] = fuzz.trapmf(P_cum.universe, [0.65, 0.90, 1.0, 1.0])
@@ -120,7 +120,7 @@ Assists['None'] = fuzz.trimf(Assists.universe, [0, 0, 1])
 Assists['Some'] = fuzz.trapmf(Assists.universe, [0, 1, 2, 3])
 Assists['Many'] = fuzz.trapmf(Assists.universe, [2, 3, 10, 10])
 
-# --- CONSEQUENTE ---
+# Output membership functions
 Modifier_Value = ctrl.Consequent(np.arange(-100, 101, 1), 'Modifier_Value')
 Modifier_Value['VLN'] = fuzz.trimf(Modifier_Value.universe, [-100, -100, -90]) 
 Modifier_Value['LN_70'] = fuzz.trimf(Modifier_Value.universe, [-80, -70, -60]) 
@@ -132,51 +132,51 @@ Modifier_Value['MP_50'] = fuzz.trimf(Modifier_Value.universe, [40, 50, 60])
 Modifier_Value['LP_60'] = fuzz.trimf(Modifier_Value.universe, [50, 60, 70])    
 Modifier_Value['LP_70'] = fuzz.trimf(Modifier_Value.universe, [60, 70, 80])    
 
-# --- REGRAS (14 conceitos da Tabela 4; 17 instâncias) ---
+# Executable rules in inference order
 rules = [
-    # R01
+    # R01. High cumulative performance lowers priority.
     ctrl.Rule(P_cum['High'] | P_cum['VeryHigh'], Modifier_Value['LN_60']),
 
-    # R02a & R02b
+    # R02. Low performance with high exposure.
     ctrl.Rule((P_cum['Low'] | P_cum['VeryLow']) & Min_played['High'], Modifier_Value['LP_60']),
     ctrl.Rule((P_cum['Low'] | P_cum['VeryLow']) & Min_played['Medium'], Modifier_Value['MP_40']),
 
-    # R03
+    # R03. Low performance with moderate exposure.
     ctrl.Rule(is_Defender['Yes'] & Card_Y['Yes'], Modifier_Value['MP_40']),
 
-    # R04: Apenas INTENSIFICA o negativo (Ruim + Caindo)
+    # R04. A yellow card raises a defender's review priority.
     ctrl.Rule((P_cum['Low'] | P_cum['VeryLow']) & Momentum['Falling'], Modifier_Value['LP_60']),
     
-    # R05 (Recuperação) -> REMOVIDO
+    # R05. Low performance with a falling running mean.
     
-    # R06 (Queda Leve) -> REMOVIDO
+    # R06. High performance with a rising running mean.
 
-    # R07: Apenas INTENSIFICA o positivo (Bom + Subindo)
+    # The next premise uses current role and recorded goals.
     ctrl.Rule((P_cum['High'] | P_cum['VeryHigh']) & Momentum['Rising'], Modifier_Value['MN_40']),
 
-    # R08/R09
+    # R07 and R08. Review forwards using goals, trend and exposure.
     ctrl.Rule(is_Forward['Yes'] & P_cum['Low'] & Goals['None'], Modifier_Value['LP_60']),
     ctrl.Rule(is_Forward['Yes'] & (P_cum['Low'] | P_cum['Medium']) & Momentum['Falling'], Modifier_Value['LP_70']),
     ctrl.Rule(is_Forward['Yes'] & (P_cum['Low'] | P_cum['Medium']) & Min_played['High'], Modifier_Value['LP_70']),
 
-    # R10
+    # R09. Low midfield performance without an assist.
     ctrl.Rule(is_Midfielder['Yes'] & P_cum['Low'] & Assists['None'], Modifier_Value['MP_50']),
 
-    # R11
+    # R10. Goals and assists can lower priority.
     ctrl.Rule(Assists['Some'] | Goals['Some'], Modifier_Value['MN_40']),
     ctrl.Rule(Assists['Many'] | Goals['Many'], Modifier_Value['LN_60']),
 
-    # R12
+    # R11. High exposure for an older player.
     ctrl.Rule(Age['Veteran'] & Min_played['High'], Modifier_Value['MP_40']),
 
-    # R13
+    # R12. Protect a young player with a goal contribution.
     ctrl.Rule(Age['Young'] & (Goals['Some'] | Goals['Many'] | Assists['Some'] | Assists['Many']), Modifier_Value['LN_70']),
 
-    # R14 – Proteção por Gol
+    # R13. Use separate consequents for the two scoring levels.
     ctrl.Rule(Goals['Some'], Modifier_Value['MN_40']),
     ctrl.Rule(Goals['Many'], Modifier_Value['LN_60']),
 
-    # R15
+    # R14. A stable, mid-range trajectory has a neutral adjustment.
     ctrl.Rule(P_cum['Medium'] & Momentum['Stable'], Modifier_Value['ZERO'])
 ]
 
@@ -184,9 +184,9 @@ for rule, rid in zip(rules, RULE_ID_LIST):
     rule.label = rid
 modifier_ctrl_sys = ctrl.ControlSystem(rules)
 
-###########################################################################
-# 2. FUNÇÃO ATÔMICA (DIAGNÓSTICO LIMPO v22)
-###########################################################################
+
+# Single-player inference and diagnostic trace
+
 
 def calculate_atomic(row_dict):
     try:
@@ -207,7 +207,7 @@ def calculate_atomic(row_dict):
         is_fwd = float(row_dict.get('is_Forward_f', 0.0))
         
     except Exception as e:
-        raise ValueError(f"Dados inválidos para playerId={row_dict.get('playerId', 'Unk')}: {e}") from e
+        raise ValueError(f"Invalid inputs for playerId={row_dict.get('playerId', 'Unk')}: {e}") from e
 
     min_safe = np.clip(min_val, 0, 100)
     age_safe = np.clip(age_val, 15, 45)
@@ -230,70 +230,56 @@ def calculate_atomic(row_dict):
     mod_val = 0.0
     try:
         sim.compute()
-        mod_val = sim.output['Modifier_Value']
+        fallback = 'Modifier_Value' not in sim.output
+        if fallback:
+            if 'F' not in os.getenv('JBCS_FIXES', 'PGTF'):
+                raise KeyError('Modifier_Value')
+            if any(float(rule.aggregate_firing[sim] or 0) > 0 for rule in rules):
+                raise RuntimeError("An active rule produced no Mamdani output.")
+            # Retain the inverse mean when no antecedent fires.
+            mod_val = 0.0
+        else:
+            mod_val = sim.output['Modifier_Value']
     except Exception as e:
-        raise RuntimeError(f"Falha no motor Mamdani para playerId={pid}: {e}") from e
+        raise RuntimeError(f"Mamdani inference failed for playerId={pid}: {e}") from e
         
     baseline = 100.0 * (1.0 - p_cum)
     final = np.clip(baseline + (mod_val * ALPHA), 0, 100)
     
-    # Diagnósticos correspondem estritamente às regras ativadas no Mamdani.
+    # Report only the rules with positive firing strengths.
     activated = descricoes_regras_ativadas(sim, modifier_ctrl_sys)
-    if not activated:
-        activated = ["Nenhuma regra fuzzy ativada"]
+    if fallback:
+        activated = ["No rule fired. The baseline priority is unchanged."]
+    elif not activated:
+        activated = ["No active rules."]
 
     exp_text = "<br>".join(activated)
     
-    card_str = "🟨 SIM" if card > 0 else "Não"
+    card_str = "🟨 Yes" if card > 0 else "No"
     mom_str = f"{mom:+.2f}"
     
     tooltip = (
         f"<b>{pname}</b> (Pos: {row_dict.get('player_position')})<br>"
-        f"Idade: {int(age_val)} | Tempo: {int(min_val)}'<br>"
+        f"Age: {int(age_val)} | Minutes: {int(min_val)}'<br>"
         f"------------------------------<br>"
-        f"<b>PRIORIDADE: {final:.1f}</b> (Base: {baseline:.1f} | Mod: {mod_val:.1f})<br>"
+        f"<b>PRIORITY: {final:.1f}</b> (Base: {baseline:.1f} | Mod: {mod_val:.1f})<br>"
         f"------------------------------<br>"
-        f"<b>Métricas:</b><br>"
+        f"<b>Inputs:</b><br>"
         f"• Momentum: <b>{mom_str}</b><br>"
-        f"• Cartão: <b>{card_str}</b><br>"
-        f"• Gols: {g_val} | Assist: {a_val}<br>"
+        f"• Yellow card: <b>{card_str}</b><br>"
+        f"• Goals: {g_val} | Assists: {a_val}<br>"
         f"------------------------------<br>"
-        f"<b>Diagnóstico:</b><br>{exp_text}<br>"
+        f"<b>Rule explanation:</b><br>{exp_text}<br>"
     )
     
     return final, mod_val, tooltip, pname
 
 
-###########################################################################
-# 3. EXECUÇÃO PRINCIPAL
-###########################################################################
+# Prepare the standalone player view.
 
-if __name__ == "__main__":
-    INPUT_FILE = "Dataset_limpo_final.csv"
-    PLAYERS_FILE = os.path.join('data', 'players.csv') 
-    
-    print(f"\nLendo dataset: {INPUT_FILE}...")
-    try:
-        df_full = pd.read_csv(INPUT_FILE)
-    except Exception as e:
-        print(f"ERRO CRÍTICO: {e}")
-        sys.exit(1)
 
-    unique_matches = df_full['matchId'].unique()
-    
-    while True:
-        mid_input = input("Digite o Match ID (ou Enter para sair): ")
-        if not mid_input: sys.exit(0)
-        try:
-            mid = int(mid_input)
-            if mid in unique_matches: break
-            print("ID não encontrado.")
-        except: pass
-        
-    print(f"Processando partida {mid}...")
-    df = df_full[df_full['matchId'] == mid].copy()
-
-    # Limpeza
+def preparar_jogadores(df, players_file):
+    df = df.copy()
     df['player_age'] = pd.to_numeric(df['player_age'], errors='coerce').fillna(25)
     df['goals_scored'] = pd.to_numeric(df['goals_scored'], errors='coerce').fillna(0).astype(int)
     df['assists'] = pd.to_numeric(df['assists'], errors='coerce').fillna(0).astype(int)
@@ -307,9 +293,9 @@ if __name__ == "__main__":
     df['card_y_f'] = df['cartao_amarelo'].astype(float)
 
     player_map = {}
-    if os.path.exists(PLAYERS_FILE):
+    if os.path.exists(players_file):
         try:
-            pm = pd.read_csv(PLAYERS_FILE)
+            pm = pd.read_csv(players_file)
             player_map = pm.set_index('wyId')['shortName'].to_dict()
         except: pass
     
@@ -318,8 +304,39 @@ if __name__ == "__main__":
         df['shortName'] = df['shortName'].fillna("ID: " + df['playerId'].astype(str))
 
     records = df.to_dict('records')
-    print(f"Calculando {len(records)} registros...")
+    print(f"Scoring {len(records)} observations.")
     
+    return df
+
+
+if __name__ == "__main__":
+    INPUT_FILE = "Dataset_limpo_final.csv"
+    PLAYERS_FILE = os.path.join('data', 'players.csv') 
+    
+    print(f"\nReading {INPUT_FILE}...")
+    try:
+        df_full = pd.read_csv(INPUT_FILE)
+    except Exception as e:
+        print(f"Could not load the input table: {e}")
+        sys.exit(1)
+
+    unique_matches = df_full['matchId'].unique()
+    
+    while True:
+        mid_input = input("Enter the match ID or press Enter to finish: ")
+        if not mid_input: sys.exit(0)
+        try:
+            mid = int(mid_input)
+            if mid in unique_matches: break
+            print("Unknown match ID.")
+        except: pass
+        
+    print(f"Reviewing match {mid}.")
+    df = df_full[df_full['matchId'] == mid].copy()
+
+    # Prepare a fresh copy of the selected team data.
+    df = preparar_jogadores(df, PLAYERS_FILE)
+    records = df.to_dict('records')
     final_results = []
     
     for row in records:
@@ -330,7 +347,7 @@ if __name__ == "__main__":
         row['PlayerName'] = name
         final_results.append(row)
 
-    print("\nGerando Visualização...")
+    print("\nRendering the chart.")
     df_final = pd.DataFrame(final_results)
     
     teams = df_final['teamId'].unique()
@@ -346,7 +363,7 @@ if __name__ == "__main__":
             y='Final_Priority', 
             color='PlayerName',
             title=f'Tactical Analysis - Team {tid} (Match {mid})',
-            labels={'Final_Priority': 'Substituition Priority', 'Tempo': 'Match Minute'},
+            labels={'Final_Priority': 'Substitution priority', 'Tempo': 'Match Minute'},
             markers=True,
             custom_data=['Explanation']
         )
@@ -358,6 +375,6 @@ if __name__ == "__main__":
         
         fname = f"Tactical_v22_M{mid}_T{tid}.html"
         fig.write_html(fname)
-        print(f"-> Salvo: {fname}")
+        print(f"Saved {fname}")
 
-    print("\n--- Concluído ---")
+    print("\nDone.")
