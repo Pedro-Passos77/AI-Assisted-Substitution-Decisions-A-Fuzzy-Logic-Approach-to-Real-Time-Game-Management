@@ -31,11 +31,14 @@ def apply():
     matrix=vec[d.index]
 
     cache=reports/'ablated.npz'
-    token=hashlib.sha256(matrix.tobytes()).hexdigest()
+    token=hashlib.sha256(source_key().encode() + matrix.tobytes()).hexdigest()
+    cached = None
     if cache.exists():
-        vals=np.load(cache)
-        assert vals['token'].item()==token
-        for key in ('no_trend','no_time','fixed'):d[key]=vals[key]
+        with np.load(cache) as vals:
+            if vals['token'].item() == token:
+                cached = {key: vals[key] for key in ('no_trend','no_time','fixed')}
+    if cached is not None:
+        for key in ('no_trend','no_time','fixed'):d[key]=cached[key]
     else:
         d['no_trend']=mz.calculate(matrix,('Momentum',))[0]
         d['no_time']=mz.calculate(matrix,('Momentum','Min_'))[0]

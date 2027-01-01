@@ -1,5 +1,13 @@
 # World Cup 2018 data dictionary
 
+**Version scope.** The table below describes the archived v2-T CSV. Fresh
+v2-T.2 builds also include `pagerank` (the unscaled probability). In those
+builds `net` equals `pagerank` times the signed technical sum for the match,
+team and window, clipped at zero after summation and before lineup and outfield filtering.
+The formula using `net` in `raw` still applies. The exported subset can omit
+some graph participants, so check the probability sum on the feature table.
+
+
 [Download the player windows](world_cup_2018.csv.gz) · [Repository overview](../README.md) · [How the tables were joined](consolidate.py)
 
 Each of the 23,523 rows identifies an eligible outfield player on one team at one completed checkpoint. The release contains all 130 fields of the archived scoring table and 73 additional fields. The dictionary follows the physical order of all 203 CSV columns.

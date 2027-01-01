@@ -46,7 +46,7 @@ def setup():
         matches[mid]=date
     subs=pd.DataFrame(replacements,columns=['matchId','teamId','out','in_id','minute','source'])
     assert len(subs)==382,len(subs)
-    if not (reports/'changes.csv').exists():subs.to_csv(reports/'changes.csv',index=False)
+    subs.to_csv(reports/'changes.csv',index=False)
     return inputs,matches,initial,subs
 
 def release(e,judge):
@@ -60,6 +60,12 @@ def release(e,judge):
     block=np.minimum(t,end) if judge else t
     e=e.copy()
     e['k']=(np.floor(block/5)).astype(int)
+    # Equal timestamps are not identities. Preserve distinct actions in feed order.
+    if 'id' in e:
+        duplicate = e.id.notna() & e.duplicated(['matchId', 'id'])
+        e = e.loc[~duplicate].copy()
+        keep = ~duplicate.to_numpy()
+        o, sec, t = o[keep], sec[keep], t[keep]
     e['order']=o*6000+sec if judge else t*60
     e['goal']=e.subEventName.isin(['Shot','Free kick shot','Penalty'])&e.tags.str.contains(r'\b101\b')&~e.tags.str.contains(r'\b102\b')
     e['helper']=e.tags.str.contains(r'\b301\b')
@@ -84,11 +90,14 @@ def kernel(e,unit):
         frame=function(src,'pass_graph')(events,frame).fillna(0)
         W=[c for c in frozen_weights if c in frame]
         linear=sum((frame[c].astype(float)*frozen_weights[c] for c in W),start=0.)
-        net=frame['pg_ec'].round(12)
-        stats=part.sort_values('order').drop_duplicates(keys[:3]+['order']).groupby(['matchId','teamId','playerId','k']).agg(g=('goal','sum'),a=('helper','sum'),card=('book','max'))
+        shares=frame['pg_pagerank']
+        stats=part.groupby(['matchId','teamId','playerId','k']).agg(g=('goal','sum'),a=('helper','sum'),card=('book','max'))
         stats.index.names=keys
-        result=stats.join(pd.DataFrame({'linear':linear,'net':net},index=frame.index),how='outer').fillna(0)
-        result['raw']=(.75*(.8*result.linear+.2*result.g)+.25*result.net).round(11)
+        result = stats.join(pd.DataFrame({'linear': linear, 'pagerank': shares}, index=frame.index),
+                            how='outer').fillna(0)
+        technical = .8 * result.linear + .2 * result.g
+        result['net'] = src.scaled_network(technical, result.pagerank)
+        result['raw'] = (.75 * technical + .25 * result.net).round(11)
         return result.reset_index()
 
 def stream(e,initial,changes,dates,mode,observer=False):
@@ -131,7 +140,7 @@ def stream(e,initial,changes,dates,mode,observer=False):
 
 def finalize(rows,events):
     d=rows.merge(events,on=keys,how='left',validate='one_to_one')
-    d[['linear','net','raw','g','a','card']]=d[['linear','net','raw','g','a','card']].fillna(0)
+    d[['linear','pagerank','net','raw','g','a','card']]=d[['linear','pagerank','net','raw','g','a','card']].fillna(0)
     d=d.sort_values(['matchId','playerId','intervalo']).reset_index(drop=True)
     d['card']=d.card.astype(int)
     pp=d.groupby(['matchId','playerId'])
@@ -149,10 +158,14 @@ def main():
     raw,dates,starters,subs=setup()
     print('frozen mapping',frozen_weights)
     (reports/'weights.json').write_text(json.dumps(frozen_weights,indent=2))
+    from hashlib import sha256
+    # Fingerprint the already loaded feed, including row order, without a second file read.
+    feed = pd.util.hash_pandas_object(raw, index=False).to_numpy()
+    key = sha256(source_key().encode() + feed.tobytes()).hexdigest()[:20]
     parts=[]
     for name in ['ordered','nominal']:
         e=release(raw,name=='ordered')
-        cache=reports/(name+'_features.csv.gz')
+        cache=reports/(name+'_'+key+'_features.csv.gz')
         if cache.exists():
             feats=pd.read_csv(cache,float_precision='round_trip')
         elif name=='nominal':

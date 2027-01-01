@@ -10,7 +10,7 @@
 # Each window spans 300 seconds.
 
 # Pass networks
-# Eigenvector centrality (pg_ec) supplies the network component.
+# Weighted PageRank (pg_pagerank) supplies the network component.
 # Degree, betweenness and closeness can also contribute to the linear component.
 # The final contribution combines the technical and network components.
 # Infer the receiver from subsequent actions by the same team.
@@ -53,9 +53,7 @@ def apply_robust_goal_logic(df_events: pd.DataFrame) -> pd.Series:
     if 'eventName' not in df_events.columns:
         raise KeyError("The event table requires an eventName column.")
 
-    shot_mask = df_events['eventName'].astype(str).str.lower() == 'shot'
-    if 'G' in os.getenv('JBCS_FIXES', 'PGTF'):
-        shot_mask = df_events.subEventName.isin(['Shot','Free kick shot','Penalty'])
+    shot_mask = df_events.subEventName.isin(['Shot','Free kick shot','Penalty'])
     df_shots = df_events[shot_mask].copy()
     if df_shots.empty:
         return pd.Series(False, index=df_events.index)
@@ -123,6 +121,58 @@ def load_event_csvs(folder: str) -> pd.DataFrame:
     print(f"[INFO] Loaded {len(df_all)} events from {len(files)} files.")
     return df_all
 
+def completed_passes(events):
+    """Only tagged completions earn credit. An explicit error takes precedence."""
+    tags = events['tags'].astype(str)
+    return (events['eventName'].str.lower().eq('pass')
+            & tags.str.contains(r'\b1801\b') & ~tags.str.contains(r'\b1802\b'))
+
+
+def weighted_pagerank(graph):
+    """Solve the damped pass transition system on a single team window."""
+    nodes = sorted(graph)
+    n = len(nodes)
+    if not n:
+        return {}
+    adjacency = nx.to_numpy_array(graph, nodelist=nodes, weight="weight", dtype=float)
+    if not np.isfinite(adjacency).all() or (adjacency < 0).any():
+        raise ValueError("Pass weights must be finite and nonnegative")
+    totals = adjacency.sum(axis=1, keepdims=True)
+    transition = np.divide(adjacency, totals, where=totals > 0,
+                           out=np.full_like(adjacency, 1 / n))
+    damping = 0.85
+    restart = np.full(n, (1 - damping) / n)
+    shares = np.linalg.solve(np.eye(n) - damping * transition.T, restart)
+    if not np.isfinite(shares).all() or (shares < 0).any():
+        raise ArithmeticError("Invalid PageRank probabilities")
+    if abs(shares.sum() - 1) > 1e-12:
+        raise ArithmeticError("PageRank mass differs from one")
+    shares /= shares.sum()
+    residual = shares - (restart + damping * transition.T @ shares)
+    if np.max(np.abs(residual)) > 1e-12:
+        raise ArithmeticError("PageRank fixed-point check failed")
+    return dict(zip(nodes, shares))
+
+
+WINDOW = ['matchId', 'teamId', 'intervalo']
+
+
+def scaled_network(technical, shares):
+    """Sum signed technical scores within each team window, then floor the total at zero."""
+    if not technical.index.equals(shares.index):
+        raise ValueError("Technical scores and PageRank must refer to the same players")
+    if not np.isfinite(technical).all() or not np.isfinite(shares).all() or (shares < 0).any():
+        raise ValueError("Invalid technical score or PageRank")
+    mass = shares.groupby(level=WINDOW).transform('sum')
+    if not np.allclose(mass, 1, rtol=0, atol=1e-12):
+        raise ArithmeticError("PageRank must sum to one in each team window")
+    team_total = technical.groupby(level=WINDOW).transform('sum').clip(lower=0)
+    allocated = shares * team_total
+    if not np.isfinite(allocated).all():
+        raise ArithmeticError("Invalid network allocation")
+    return allocated
+
+
 def preprocess_events(df: pd.DataFrame, intervalo_seg: int) -> pd.DataFrame:
     """Normalize event labels, time windows, goals and cards."""
 
@@ -137,8 +187,7 @@ def preprocess_events(df: pd.DataFrame, intervalo_seg: int) -> pd.DataFrame:
     df['eventSec'] = pd.to_numeric(df['eventSec'], errors='coerce')
     df = df.dropna(subset=['eventSec', 'matchPeriod']).copy()
     
-    if 'P' in os.getenv('JBCS_FIXES', 'PGTF'):
-        df = df.loc[df.matchPeriod.ne('P')].copy()
+    df = df.loc[df.matchPeriod.ne('P')].copy()
     period = df['matchPeriod'].astype(str).str.strip().str.upper()
     
     conditions = [
@@ -164,6 +213,9 @@ def preprocess_events(df: pd.DataFrame, intervalo_seg: int) -> pd.DataFrame:
     
     print("[INFO] Normalizing feature names.")
     df['feature_norm'] = df['feature_raw'].progress_apply(normalize_name)
+    # Retain the action for chronology, but exclude it from the linear weights.
+    rejected = df['eventName'].str.lower().eq('pass') & ~completed_passes(df)
+    df.loc[rejected, 'feature_norm'] = 'uncredited_pass'
 
     # Identify credited goals.
    # Check tags before using the text description.
@@ -176,11 +228,6 @@ def preprocess_events(df: pd.DataFrame, intervalo_seg: int) -> pd.DataFrame:
     # Tag 1702 indicates a yellow card.
     df['is_yellow_card'] = df['tags'].str.contains("'id': 1702").astype(int)
 
-    # Count each goal once per match, team, player and timestamp.
-    if 'total_seconds' in df.columns:
-        df = df.drop_duplicates(subset=['matchId', 'teamId', 'playerId', 'total_seconds'])
-
-            
     return df
 
 def create_scaffold_dataframe(df_events: pd.DataFrame) -> pd.DataFrame:
@@ -311,15 +358,15 @@ def compute_pass_graph_features(df_events: pd.DataFrame, df_full: pd.DataFrame) 
     # Sort events before looking for the next eligible teammate.
     # Check the identifiers and timestamps used in the receiver search.
     df_sorted = df_events.sort_values(
-        ["matchId","teamId","intervalo","total_seconds"]
+        ["matchId","teamId","intervalo","total_seconds"], kind="stable"
     ).reset_index(drop=True)
     
     df_sorted['playerId'] = pd.to_numeric(df_sorted['playerId'], errors='coerce')
-    df_sorted = df_sorted.dropna(subset=['playerId'])
+    df_sorted = df_sorted.loc[df_sorted.playerId.gt(0)]
     df_sorted['playerId'] = df_sorted['playerId'].astype(int)
 
     # Consider passes as candidate edges.
-    mask_pass = df_sorted['eventName'].str.lower() == 'pass'
+    mask_pass = completed_passes(df_sorted)
     passes = df_sorted[mask_pass].copy()
 
     # Search backward to find the next event by a different teammate.
@@ -349,13 +396,12 @@ def compute_pass_graph_features(df_events: pd.DataFrame, df_full: pd.DataFrame) 
         if not G.nodes:
             continue
 
-        bc = nx.betweenness_centrality(G, weight='weight', normalized=True)
-        cc = nx.closeness_centrality(G)
+        for _, _, edge in G.edges(data=True):
+            edge['distance'] = 1 / edge['weight']
+        bc = nx.betweenness_centrality(G, weight='distance', normalized=True)
+        cc = nx.closeness_centrality(G, distance='distance')
 
-        try:
-            ec = nx.eigenvector_centrality_numpy(G, weight='weight')
-        except:
-            ec = {n:0 for n in G.nodes}
+        shares = weighted_pagerank(G)
 
         for n in G.nodes:
             graph_features.append({
@@ -363,29 +409,28 @@ def compute_pass_graph_features(df_events: pd.DataFrame, df_full: pd.DataFrame) 
                 'teamId': team,
                 'intervalo': interval,
                 'playerId': n,
-                'pg_degree_out': G.out_degree(n, weight='weight'),
-                'pg_degree_in': G.in_degree(n, weight='weight'),
+                'pg_degree_out': G.out_degree(n, weight='weight') / len(df_slice),
+                'pg_degree_in': G.in_degree(n, weight='weight') / len(df_slice),
                 'pg_bc': bc.get(n,0),
                 'pg_cc': cc.get(n,0),
-                'pg_ec': ec.get(n,0),
+                'pg_pagerank': shares[n],
             })
 
-    if not graph_features:
-        print("[WARN] No graph measurements available. Check the pass records.")
-        cols_vazias = ['pg_degree_out','pg_degree_in','pg_bc','pg_cc','pg_ec']
-        for col in cols_vazias:
-            df_full[col] = 0.0
-        return df_full
+    graph_cols = ['pg_degree_out', 'pg_degree_in', 'pg_bc', 'pg_cc', 'pg_pagerank']
+    result = df_full.copy()
+    if graph_features:
+        features = pd.DataFrame(graph_features).set_index(result.index.names)
+        result = result.join(features, how='left', validate='one_to_one')
+    else:
+        result[graph_cols] = 0.0
+    result[graph_cols] = result[graph_cols].fillna(0.0)
+    # With no inferred edge, the directed graph contains only dangling nodes.
+    # Uniform redistribution is then the exact PageRank on observed players.
+    ranks = result['pg_pagerank'].groupby(level=WINDOW)
+    no_edges = ranks.transform('sum').eq(0)
+    result.loc[no_edges, 'pg_pagerank'] = 1 / ranks.transform('size')[no_edges]
+    return result
 
-    df_graph = pd.DataFrame(graph_features)
-    df_full_reset = df_full.reset_index()
-    df_merged = df_full_reset.merge(df_graph, on=['matchId','teamId','playerId','intervalo'], how='left')
-    graph_cols = ['pg_degree_out','pg_degree_in','pg_bc','pg_cc','pg_ec']
-    df_merged[graph_cols] = df_merged[graph_cols].fillna(0)
-
-    return df_merged.set_index(['matchId','playerId','teamId','intervalo'])
-
-# Feature weights and estimation
 
 def load_weights_if_exists(weights_file_path: str) -> Dict[str,float]:
     if not os.path.exists(weights_file_path):
@@ -437,7 +482,7 @@ def apply_heuristic_weights(event_feature_norms: set) -> Dict[str, float]:
         'passsimplepass': 0.35, 'passsmartpass': 0.35, 'shotshot': 0.30,
         'duelwon': 0.20, 'duellost': -0.20, 'balllost-balllost': -0.25,
         'foulfoul': -0.15, 'possessionlost-possessionlost': -0.25,
-        # Assign graph weights separately from eigenvector centrality.
+        # Assign graph weights separately from PageRank.
         'pg_degree_out': 0.10, 'pg_degree_in': 0.05,
         'pg_bc': 0.20, 'pg_cc': 0.15
     }
@@ -506,7 +551,7 @@ def train_weights_via_regression(
         'gols_no_intervalo', 'cartao_amarelo_evento',
         'gols_marcados_delta', 'gols_sofridos_delta',
         'is_goal', 'is_own_goal', 'is_yellow_card',
-        'pg_ec' # The network term already includes eigenvector centrality.
+        'pg_pagerank' # The network term already includes PageRank.
     ]
     feature_cols = [col for col in df_train.columns if col not in excluded_cols and col in df_full.columns]
     
@@ -565,10 +610,10 @@ def compute_scores_and_features(
     df['score_linear_events'] = 0.0
     feature_cols_in_df = set(df.columns)
     
-    # Exclude eigenvector centrality from the linear term.
+    # Exclude PageRank from the linear term.
     linear_feature_weights = {
         col: weight for col, weight in eventcol_to_weight.items() 
-        if col != 'pg_ec' and col in feature_cols_in_df
+        if col != 'pg_pagerank' and col in feature_cols_in_df
     }
 
     for col, weight in linear_feature_weights.items():
@@ -580,10 +625,7 @@ def compute_scores_and_features(
         df['gols_no_intervalo'] * alpha_goal
     )
     
-    # Extract the network contribution.
-    print("  - Reading eigenvector centrality.")
-    # Use eigenvector centrality directly.
-    df['score_rede_fatia'] = df.get('pg_ec', 0.0)
+    df['score_rede_fatia'] = scaled_network(df['score_tecnico_fatia'], df['pg_pagerank'])
 
     # Blend the two contributions before constructing the history.
     print("  - Combining the two components.")
@@ -762,12 +804,6 @@ def main(args):
         print("[ERROR] No usable feature weights. Stopping.", file=sys.stderr)
         sys.exit(1)
         
-    # Optionally supply an eigenvector weight when the weights file omits it.
-    if 'pg_ec' not in eventcol_to_weight:
-        # The separate network term can already account for eigenvector centrality.
-        pass 
-        
-
     # Compute contributions and running features with the selected network weight.
     df_scores = compute_scores_and_features(
         df_full, 
@@ -794,7 +830,7 @@ def main(args):
         'playerank_acumulativo_media_percentil', # Running mean of window percentiles.
         'cartao_amarelo', 'saldo_gols', # Cumulative match context.
         'score_tecnico_fatia', 'score_rede_fatia', # Technical and network components.
-        'pg_ec', 'pg_bc' # Example graph measurements.
+        'pg_pagerank', 'pg_bc' # Example graph measurements.
     ]
     out_cols_interval = [c for c in out_cols_interval if c in df_out.columns]
     
@@ -850,7 +886,7 @@ if __name__ == "__main__":
     
     # Configure the network contribution separately.
     parser.add_argument('--alpha-network', type=float, default=0.25,
-                        help="Weight of eigenvector centrality in the combined contribution, from 0 to 1.")
+                        help="Weight of PageRank in the combined contribution, from 0 to 1.")
     
     parser.add_argument('--use-regression', action='store_true',
                         help="Estimate weights by regression. Requires --match-results-file.")

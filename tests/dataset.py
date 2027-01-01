@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 
-def validate(path):
+def validate(path, *, published=False):
     rows = set()
     clocks = set()
     leaders = defaultdict(set)
@@ -19,8 +19,8 @@ def validate(path):
     with opener(path, "rt", encoding="utf-8-sig", newline="") as f:
         table = csv.DictReader(f)
         headers = table.fieldnames
-        if len(set(headers))!=len(headers) or len(headers) not in (202,203):
-            raise ValueError("Expected 202 fields plus the optional frozen v2 score.")
+        if len(set(headers))!=len(headers) or len(headers) - int('pagerank' in headers) not in (202,203):
+            raise ValueError("Expected 202 fields plus optional frozen v2 score and PageRank share.")
         for row in table:
             mid, tid, pid, t = (int(row[x]) for x in ["matchId","teamId","playerId","t"])
             key = mid, tid, pid, t
@@ -31,6 +31,12 @@ def validate(path):
             players.add(pid)
             teams.add(tid)
             clocks.add((mid,t))
+            if "pagerank" in row:
+                if not 0 <= float(row["pagerank"]) <= 1 or not 0 <= float(row["net"]) < float("inf"):
+                    raise ValueError(f"Invalid PageRank allocation at {key}")
+                technical = .8 * float(row["linear"]) + .2 * float(row["g"])
+                if abs(float(row["raw"]) - (.75 * technical + .25 * float(row["net"]))) > 1e-9:
+                    raise ValueError(f"Inconsistent contribution at {key}")
             score = float(row["score"])
             if not 0 <= score <= 100 or t != (int(row["intervalo"])+1)*5:
                 raise ValueError(f"Score or clock outside contract: {key}")
@@ -47,14 +53,17 @@ def validate(path):
     expected=(23523,64,32,557,1182,2364)
     if actual!=expected:
         raise ValueError((actual,expected))
-    if counts!=Counter(targets=380,alerts=330,partial=281,declines=284,episodes=231):
+    if counts["targets"] != 380 or counts["partial"] != 281 or counts["episodes"] > counts["alerts"]:
         raise ValueError(counts)
-    if found.get("Paulinho")!=(46.94,4.0):
+    if published and counts!=Counter(targets=380,alerts=330,partial=281,declines=284,episodes=231):
+        raise ValueError(counts)
+    if published and found.get("Paulinho")!=(46.94,4.0):
         raise ValueError(found)
     print(f"OK: {len(rows):,} rows | {len(headers)} fields | {len(games)} games | {len(teams)} teams | {len(players)} players")
-    print("OK: no duplicates. Paulinho at 70' = 46.94, rank 4.")
+    print("OK: no duplicates.", dict(counts), found)
 
 
 if __name__=="__main__":
     default = Path(__file__).resolve().parents[1]/"data"/"world_cup_2018.csv.gz"
-    validate(Path(sys.argv[1]) if len(sys.argv)>1 else default)
+    path = Path(sys.argv[1]) if len(sys.argv)>1 else default
+    validate(path, published=path.resolve() == default)

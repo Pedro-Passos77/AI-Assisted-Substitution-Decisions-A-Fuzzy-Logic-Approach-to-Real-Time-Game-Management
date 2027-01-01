@@ -68,7 +68,7 @@ def assemble(folder, raw, output):
     games = load('games64.csv')
     keep = games.drop(columns=['panel25']).rename(columns=lambda k:'match_'+k if k!='matchId' else k)
     df = attach(df, keep, ['matchId'])
-    checks = load('prefix_checks.csv').rename(columns={'minute':'t'})
+    checks = load('prefix_checks.csv').drop(columns=['source_key'], errors='ignore').rename(columns={'minute':'t'})
     checks = checks.rename(columns={k:'audit_'+k for k in checks if k not in ('matchId','t')})
     df = attach(df,checks,['matchId','t'])
     times = load('clock_pairs.csv.gz').rename(columns={'ordinal':'clock_ordered','nominal':'clock_nominal',
@@ -104,9 +104,10 @@ def assemble(folder, raw, output):
     assert df['score'].eq(df['clock_ordered']).all() or np.allclose(df.score,df.clock_ordered,rtol=0,atol=1e-8)
     assert df[['is_Defender','is_Forward','is_Midfielder']].sum(axis=1).eq(1).all()
     assert len(df)==len(original) and not df.duplicated(KEY).any()
-    assert df.minutes.lt(5).sum()==281 and df.episode.sum()==231 and df.target.sum()==380
-    assert df.decline_score_delta.notna().sum()==284
-    assert df.score.gt(90).sum()==330
+    assert df.minutes.lt(5).sum()==281 and df.target.sum()==380
+    assert df.score.between(0, 100).all()
+    assert (~df.episode | df.score.gt(90)).all()
+    assert np.allclose(df.score, np.clip(100 * (1 - df.P) + .25 * df.modifier, 0, 100))
     front=['matchId','date_utc','teamId','team','opponentId','opponent','playerId','name','role',
            'intervalo','window_start','t','minutes','minutes_in_window','window_count',
            'score','rank','rules','P','D','q','base','modifier','fallback']

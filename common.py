@@ -30,3 +30,14 @@ def id_col(table):
     return col(table,'^w.y?Id$')
 def v2():
     return pd.read_csv(next(archive.glob('*.csv.gz'))).sort_values(keys)
+
+
+def source_key():
+    """Scope intermediate results to the implementation and its pinned dependencies."""
+    from hashlib import sha256
+    digest = sha256()
+    for path in sorted([ROOT/'common.py', ROOT/'requirements.txt', ROOT/'VERSION',
+                        *ROOT.glob('*/[!_]*.py')]):
+        digest.update(path.relative_to(ROOT).as_posix().encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:20]

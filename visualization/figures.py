@@ -8,6 +8,7 @@ dst=HERE/'figures'
 dst.mkdir(exist_ok=True)
 d=pd.read_csv(reports/'scores_all.csv.gz')
 m=pd.read_csv(reports/'games64.csv')
+d['name'] = d.name.str.replace(r'\\u([0-9a-fA-F]{4})', lambda m: chr(int(m[1], 16)), regex=True)
 z=d[d.matchId.eq(2058011)]
 navy='#16314a';accent='#a43d1b';teal='#006964'
 plt.rcParams.update({'font.size':9,'text.color':navy,'axes.labelcolor':navy,'axes.spines.top':False,'axes.spines.right':False,'axes.spines.left':False,'axes.spines.bottom':False,'axes.edgecolor':'#bcc4cd','xtick.color':navy,'ytick.color':navy,'pdf.fonttype':42,'axes.axisbelow':True,'xtick.major.size':0,'ytick.major.size':0})

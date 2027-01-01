@@ -1,11 +1,58 @@
 # Auditing football substitution decisions
 
-**2018 FIFA World Cup · v2-T**  
+**2018 FIFA World Cup · v2-T.2**  
 64 matches · 32 teams · 557 outfield players · 23,523 player evaluations
 
 Which player should the coaching staff review at the next break in play? This repository accompanies the article on football substitution decisions. It lets you reconstruct the list a coach would have seen at a particular minute, inspect the evidence behind a player's position and see how the list changes when you adjust the fuzzy rules' influence.
 
 [Download the dataset](data/world_cup_2018.csv.gz) · [Look up a column](data/README.md) · [Reproduce the analysis](docs/reproduction.md) · [Check the data sources](docs/origin.md)
+
+## Weighted PageRank in v2-T.2
+
+For each match, team and five-minute window, we count completed passes from the
+passer to the inferred receiver. We use weighted PageRank with damping 0.85 on
+all directed networks. Teleportation and redistribution from players without
+outgoing edges are uniform. The graph includes inferred pass endpoints. Other
+players receive zero network share. If there are no edges, all players recorded
+in the window receive equal shares, as in a graph consisting entirely of sinks.
+
+The eight existing linear weights remain in place, including degree shares,
+betweenness and closeness. PageRank supplies the separate network term.
+
+```text
+T_i = 0.80 * linear_i + 0.20 * goals_i
+S   = max(sum(T_j), 0) within the match, team and window
+net_i = pagerank_i * S
+raw_i = 0.75 * T_i + 0.25 * net_i
+```
+
+If S is 13 and a player's PageRank is 0.20, that player receives 2.60 before
+weighting and 0.65 after weighting. A technical score of 3 gives 2.90 overall.
+Sum all technical contributions before applying the zero floor. For example,
+3 + 2 - 6 = -1, so every network allocation is zero and each player keeps
+0.75 times their own technical contribution. When the team total is positive,
+the network accounts for 25% of the combined team score before eligibility
+filtering, including goalkeepers and players who leave during the window.
+
+Each nonempty graph must have finite nonnegative probabilities, unit total mass
+and a maximum absolute stationary residual at most 1e-12. Run
+`python -m tests.regression` to compare synthetic networks with NetworkX.
+See [the manuscript insert](docs/pagerank.tex) for the equations.
+
+## Other corrections carried over from v2-T.1
+
+The bundled CSV and its published checkpoints belong to v2-T. The corrected code
+writes new results to `outputs/` on an explicit build. Its tournament totals have
+yet to be measured. Use the original v2-T code to reproduce the archived CSV.
+
+- A pass contributes to the linear score and the network only with tag 1801 and
+  without 1802. Receivers are still inferred from the next eligible teammate.
+  Distinct actions can share a timestamp. Duplicate provider IDs count once per match.
+- Degree features are shares of completed edges. Path lengths use reciprocal counts.
+- Firing strengths at or below 1e-9 become zero before aggregation and explanation.
+  For booked defenders, the larger of the booked and unbooked modifiers applies
+  before score clipping. The trace preserves the actual rule activations.
+- Run `python -m tests.regression` for synthetic checks.
 
 ## Start with the published results
 

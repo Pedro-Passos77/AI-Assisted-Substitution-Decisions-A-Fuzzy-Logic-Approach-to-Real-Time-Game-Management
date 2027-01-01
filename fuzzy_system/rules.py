@@ -60,16 +60,6 @@ RULE_DESCRIPTIONS = {
 }
 
 
-def descricoes_regras_ativadas(sim, sistema):
-    """List the active rules in the same order as the Mamdani control system."""
-    result = []
-    for rule in sistema.rules:
-        strength = rule.aggregate_firing[sim]
-        if strength is not None and float(strength) > 1e-9:
-            result.append(f"{rule.label}: {RULE_DESCRIPTIONS[rule.label]}")
-    return result
-
-
 # Membership functions and rule definitions
 
 print("Initializing the Mamdani control system.")
@@ -209,50 +199,20 @@ def calculate_atomic(row_dict):
     except Exception as e:
         raise ValueError(f"Invalid inputs for playerId={row_dict.get('playerId', 'Unk')}: {e}") from e
 
-    min_safe = np.clip(min_val, 0, 100)
-    age_safe = np.clip(age_val, 15, 45)
-    g_safe = np.clip(g_val, 0, 10)
-    a_safe = np.clip(a_val, 0, 10)
+    from fuzzy_system import motor
 
-    sim = ctrl.ControlSystemSimulation(modifier_ctrl_sys)
-    
-    sim.input['P_cum'] = p_cum
-    sim.input['Momentum'] = mom
-    sim.input['Card_Y'] = card
-    sim.input['Min_played'] = min_safe 
-    sim.input['Age'] = age_safe       
-    sim.input['Goals'] = g_safe       
-    sim.input['Assists'] = a_safe
-    sim.input['is_Defender'] = is_def
-    sim.input['is_Forward'] = is_fwd
-    sim.input['is_Midfielder'] = is_mid
-    
-    mod_val = 0.0
-    try:
-        sim.compute()
-        fallback = 'Modifier_Value' not in sim.output
-        if fallback:
-            if 'F' not in os.getenv('JBCS_FIXES', 'PGTF'):
-                raise KeyError('Modifier_Value')
-            if any(float(rule.aggregate_firing[sim] or 0) > 0 for rule in rules):
-                raise RuntimeError("An active rule produced no Mamdani output.")
-            # Retain the inverse mean when no antecedent fires.
-            mod_val = 0.0
-        else:
-            mod_val = sim.output['Modifier_Value']
-    except Exception as e:
-        raise RuntimeError(f"Mamdani inference failed for playerId={pid}: {e}") from e
-        
-    baseline = 100.0 * (1.0 - p_cum)
-    final = np.clip(baseline + (mod_val * ALPHA), 0, 100)
-    
-    # Report only the rules with positive firing strengths.
-    activated = descricoes_regras_ativadas(sim, modifier_ctrl_sys)
+    state = np.array([[p_cum, mom, card, min_val, age_val, g_val, a_val, is_def, is_fwd, is_mid]])
+    scores, modifiers, fires, guarded = motor.calculate(state, trace=True)
+    mod_val = modifiers[0]
+    final = scores[0]
+    activated = [f"{label}: {RULE_DESCRIPTIONS[label]}"
+                 for label, strength in zip(motor.order, fires[0]) if strength > 0]
+    fallback = not activated
     if fallback:
-        activated = ["No rule fired. The baseline priority is unchanged."]
-    elif not activated:
-        activated = ["No active rules."]
-
+        activated.append("No rule fired. The baseline priority is unchanged.")
+    if guarded[0]:
+        activated.append("R04 safeguard: the unbooked modifier sets the lower bound.")
+    baseline = 100.0 * (1.0 - p_cum)
     exp_text = "<br>".join(activated)
     
     card_str = "🟨 Yes" if card > 0 else "No"

@@ -1,0 +1,41 @@
+\paragraph{Local contribution and pass circulation.}
+For each team and five-minute window, let $s,h,b,f$ denote completed simple
+passes, completed smart passes, shots and fouls by a player. We credit passes
+tagged 1801 without tag 1802. For each such pass we infer the receiver from
+the next distinct eligible teammate in the same window, skipping duels,
+interceptions and tackles. A pass without an inferred receiver creates no edge.
+Let $W_{ij}$ count inferred passes from $i$ to $j$ and let $m=\sum_{ij} W_{ij}$.
+For $m>0$, $o_i=\sum_j W_{ij}/m$ and $u_i=\sum_j W_{ji}/m$.
+We compute normalized directed betweenness $B_i$ and inward closeness $C_i$
+using edge lengths $1/W_{ij}$ on existing edges. These four features are zero
+for players outside the graph. With $g_i$ goals, the technical term is
+\begin{align}
+L_i &= .35(s_i+h_i)+.30 b_i-.15 f_i \nonumber\\
+    &\quad +.10 o_i+.05 u_i+.20 B_i+.15 C_i,\\
+T_i &= .80 L_i+.20 g_i .
+\end{align}
+
+Five-minute passing networks need not be strongly connected. We use weighted
+PageRank with damping $d=.85$ on every network to measure how much a player
+receives from teammates who themselves receive substantial pass traffic.
+The vertices are the endpoints of inferred passes. For a network of $n$
+vertices, let $Q_{ij}=W_{ij}/\sum_k W_{ik}$ for a positive row sum and
+$Q_{ij}=1/n$ otherwise. We solve
+\[
+p_i=(1-d)/n+d\sum_j Q_{ji}p_j,\qquad \sum_i p_i=1 .
+\]
+We assign zero to players outside this network. When no edge can be inferred,
+we use uniform shares over the players with recorded actions in the window.
+We check finite, nonnegative values, unit mass and the maximum absolute
+fixed-point residual with tolerance $10^{-12}$.
+
+For the set $A$ of players with recorded actions for this team in this window,
+define
+\[
+S=\max\left(0,\sum_{j\in A}T_j\right),\qquad r_i=.75T_i+.25p_i S .
+\]
+We allocate the network term before filtering players for substitution review.
+Negative contributions offset positive ones before we apply the zero floor.
+For a positive team total, the network accounts for one quarter of the combined
+team score. The same PageRank share earns more credit as the team total rises.
+When the team total is zero or negative, every player receives $r_i=.75T_i$.

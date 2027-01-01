@@ -86,12 +86,23 @@ if __name__=='__main__':
     archive=reports/'prefix_checks.csv'
     matches=sorted(pd.read_csv(reports/'changes.csv').matchId.unique())
     assert len(matches)==64
+    from hashlib import sha256
+    fingerprint = sha256(source_key().encode())
+    for input_file in (reports/'ordered.csv.gz', reports/'replay_scores.csv.gz', reports/'changes.csv'):
+        with input_file.open('rb') as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                fingerprint.update(chunk)
+    token = fingerprint.hexdigest()
     if archive.exists():
         done=pd.read_csv(archive)
-        matches=[m for m in matches if m not in set(done.matchId)]
+        if 'source_key' in done and done.source_key.eq(token).all():
+            matches=[m for m in matches if m not in set(done.matchId)]
+        else:
+            archive.replace(archive.with_name('prefix_checks.previous.csv'))
     with Pool(4,initializer=init) as pool:
         for part in pool.imap_unordered(check,matches):
             check_df=pd.DataFrame(part,columns=['matchId','minute','prefix_size','block_events','players','variables','max_abs_diff'])
+            check_df["source_key"] = token
             check_df.to_csv(archive,mode='a',index=False,header=not archive.exists())
             print(check_df.matchId.iloc[0],len(part),check_df.max_abs_diff.max())
     final=pd.read_csv(archive)

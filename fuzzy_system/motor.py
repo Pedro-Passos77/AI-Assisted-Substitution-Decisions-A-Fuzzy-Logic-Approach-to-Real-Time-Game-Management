@@ -40,7 +40,10 @@ def centroid(h):
         if a>0:np.maximum(output,np.minimum(a,np.interp(x,u,m)),out=output)
     return fuzz.defuzz(x,output,'centroid')
 
-def calculate(X,drop=()):
+FIRING_EPS = 1e-9
+
+
+def _mamdani(X,drop=()):
     configure()
     assert np.isfinite(X).all()
     acts={}
@@ -57,7 +60,25 @@ def calculate(X,drop=()):
     fires=np.stack([evaluate(r.antecedent) for r in engine.rules],axis=1)
     for i,r in enumerate(engine.rules):
         if any(x in str(r.antecedent) for x in drop):fires[:,i]=0
+    fires[fires <= FIRING_EPS] = 0.0
     heights=np.stack([fires[:,[i for i,x in enumerate(labels) if x==l]].max(axis=1) for l in terms],axis=1)
     mod=np.fromiter((centroid(tuple(row)) for row in heights),float)
-    score=np.clip(100*(1-X[:,0])+.25*mod,0,100)
+    score=np.clip(100*(1-X[:,0])+engine.ALPHA*mod,0,100)
     return score,mod,fires
+
+def calculate(X, drop=(), *, trace=False):
+    """Keep a booked defender's modifier at least as high as without R04."""
+    X = np.asarray(X, dtype=float)
+    score, mod, fires = _mamdani(X, drop)
+    booked = (X[:, 2] == 1) & (X[:, 7] == 1)
+    guarded = np.zeros(len(X), dtype=bool)
+    if booked.any():
+        neutral = X[booked].copy()
+        neutral[:, 2] = 0
+        _, alternative, _ = _mamdani(neutral, drop)
+        guarded[booked] = alternative > mod[booked]
+        mod[booked] = np.maximum(mod[booked], alternative)
+        score[booked] = np.clip(100 * (1 - X[booked, 0]) + engine.ALPHA * mod[booked], 0, 100)
+    if trace:
+        return score, mod, fires, guarded
+    return score, mod, fires
